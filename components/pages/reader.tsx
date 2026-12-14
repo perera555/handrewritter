@@ -187,6 +187,33 @@ function TypedDocument({ voice = false }: { voice?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const titleTyper = useRef(new SinglishTyper());
 
+  // Auto-save the unfinished text in this browser, so a refresh or closed tab loses nothing.
+  const draftKey = `sdr.draft.${voice ? "voice" : "type"}`;
+  const [draftRestored, setDraftRestored] = useState(false);
+  const loaded = useRef(false);
+  useEffect(() => {
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey) ?? "null") as { title?: string; text?: string; lang?: "si" | "en" | "ta" } | null;
+      if (d?.text) {
+        setText(d.text);
+        setTitle(d.title ?? "");
+        if (d.lang) setDocLang(d.lang);
+        setDraftRestored(true);
+      }
+    } catch {
+      /* ignore a broken draft */
+    }
+    loaded.current = true;
+  }, [draftKey]);
+  useEffect(() => {
+    if (!loaded.current) return;
+    const id = setTimeout(() => {
+      if (text.trim() || title.trim()) localStorage.setItem(draftKey, JSON.stringify({ title, text, lang: docLang }));
+      else localStorage.removeItem(draftKey);
+    }, 500);
+    return () => clearTimeout(id);
+  }, [draftKey, title, text, docLang]);
+
   const create = async () => {
     setBusy(true);
     setError(null);
@@ -196,6 +223,8 @@ function TypedDocument({ voice = false }: { voice?: boolean }) {
       form.append("title", title || text.trim().split("\n")[0].slice(0, 60));
       form.append("lang", docLang);
       const r = await api<{ id: string }>("/api/documents", { method: "POST", body: form });
+      loaded.current = false; // stop the pending draft write
+      localStorage.removeItem(draftKey);
       await reloadDocs();
       selectDoc(r.id, "/workspace/editor");
     } catch (err) {
@@ -207,6 +236,23 @@ function TypedDocument({ voice = false }: { voice?: boolean }) {
   return (
     <div className="space-y-3">
       <p className="text-xs text-slate-600">{t(voice ? "voice.intro" : "reader.typeHint")}</p>
+      {draftRestored && (
+        <Banner tone="info">
+          <span className="flex flex-wrap items-center gap-2">
+            {t("reader.draftRestored")}
+            <button
+              className="text-xs font-medium text-indigo-700 underline"
+              onClick={() => {
+                setText("");
+                setTitle("");
+                setDraftRestored(false);
+              }}
+            >
+              {t("reader.draftDiscard")}
+            </button>
+          </span>
+        </Banner>
+      )}
       <div className="grid grid-cols-[1fr_auto] gap-2">
         <input
           className={inputCls}

@@ -121,6 +121,32 @@ export function createVersion(opts: {
   return v;
 }
 
+/** True for the editor's rolling auto-save draft: the only kind of version ever updated in place. */
+export function isAutosaveDraft(v: VersionRow | null | undefined): v is VersionRow {
+  if (!v || v.kind !== "edited" || !v.meta_json) return false;
+  try {
+    return JSON.parse(v.meta_json).autosave === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Update an auto-save draft in place. With `finalize`, it becomes a normal saved version
+ * (of the given kind); after that it is never changed again.
+ */
+export function updateDraft(v: VersionRow, html: string, finalize?: { kind: "edited" | "formatted"; name?: string }): VersionRow {
+  if (!isAutosaveDraft(v)) throw new HttpError(409, "NOT_A_DRAFT");
+  const clean = sanitize(html);
+  const at = now();
+  const meta = finalize ? null : JSON.stringify({ autosave: true, savedAt: at });
+  const kind = finalize?.kind ?? v.kind;
+  const name = finalize?.name ?? v.name;
+  run("UPDATE versions SET html = ?, text = ?, meta_json = ?, kind = ?, name = ? WHERE id = ?", clean, htmlToText(clean), meta, kind, name, v.id);
+  run("UPDATE documents SET updated_at = ? WHERE id = ?", at, v.document_id);
+  return one<VersionRow>("SELECT * FROM versions WHERE id = ?", v.id)!;
+}
+
 export function versionSummary(v: VersionRow) {
   return {
     id: v.id,

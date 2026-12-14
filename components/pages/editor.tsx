@@ -32,6 +32,8 @@ function DocumentEditor({ detail, reload }: { detail: DocDetail; reload: () => P
   const docId = detail.document.id;
   const layout = detail.layout;
   const [dirty, setDirty] = useState(false);
+  const [changeTick, setChangeTick] = useState(0);
+  const changeSeq = useRef(0); // bumps on every edit; lets a save know if more edits arrived meanwhile
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error" | "warn"; text: string } | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
@@ -57,20 +59,82 @@ function DocumentEditor({ detail, reload }: { detail: DocDetail; reload: () => P
     ],
     content: detail.working?.html ?? "",
     editorProps: { attributes: { class: "doc-content", spellcheck: "true", lang: detail.document.sourceLang === "auto" ? "si" : detail.document.sourceLang } },
-    onUpdate: () => setDirty(true),
+    onUpdate: () => {
+      changeSeq.current += 1;
+      setChangeTick(changeSeq.current);
+      setDirty(true);
+    },
   });
 
   useEffect(() => {
     if (editor) (editor.storage as unknown as { singlish: SinglishStorage }).singlish.enabled = singlish;
   }, [editor, singlish]);
 
+  // ---- Auto-save: a rolling draft version, saved ~2 s after typing stops and when leaving the page.
+  const [autoSave, setAutoSave] = useState(true);
+  const [autoSavedAt, setAutoSavedAt] = useState<Date | null>(null);
+  const [autoSaveFailed, setAutoSaveFailed] = useState(false);
+  const inFlight = useRef<Promise<void> | null>(null);
+
   useEffect(() => {
+    setAutoSave(localStorage.getItem("sdr.autosave") !== "off");
+  }, []);
+
+  const autoSaveNow = async () => {
+    if (!editor) return;
+    if (inFlight.current) await inFlight.current; // never two saves at once
+    const seq = changeSeq.current;
+    const html = editor.getHTML();
+    const p = api(`/api/documents/${docId}/versions`, { method: "POST", json: { html, autosave: true } })
+      .then(() => {
+        setAutoSaveFailed(false);
+        setAutoSavedAt(new Date());
+        if (changeSeq.current === seq) setDirty(false);
+      })
+      .catch(() => setAutoSaveFailed(true))
+      .finally(() => {
+        inFlight.current = null;
+      });
+    inFlight.current = p;
+    await p;
+  };
+
+  useEffect(() => {
+    if (!dirty || !autoSave) return;
+    const id = setTimeout(() => void autoSaveNow(), 2000);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty, autoSave, changeTick]);
+
+  const live = useRef({ dirty, autoSave, editor });
+  live.current = { dirty, autoSave, editor };
+
+  useEffect(() => {
+    // Leaving or hiding the page: send the last changes even if the tab is closing.
+    const flush = () => {
+      const { dirty: d, autoSave: on, editor: ed } = live.current;
+      if (!d || !on || !ed || ed.isDestroyed) return;
+      live.current.dirty = false;
+      void fetch(`/api/documents/${docId}/versions`, {
+        method: "POST",
+        keepalive: true,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ html: ed.getHTML(), autosave: true }),
+      });
+    };
+    const onHide = () => document.visibilityState === "hidden" && flush();
     const warn = (e: BeforeUnloadEvent) => {
-      if (dirty) e.preventDefault();
+      if (live.current.dirty && !live.current.autoSave) e.preventDefault();
+      else flush();
     };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("visibilitychange", onHide);
+      flush(); // switching to another page inside the app
+    };
+  }, [docId]);
 
   const job = useJob(jobId, (j) => {
     if (j.status === "failed") setMessage({ tone: "error", text: errorMessage(lang, j.error) });
@@ -86,6 +150,7 @@ function DocumentEditor({ detail, reload }: { detail: DocDetail; reload: () => P
     setSaving(true);
     setMessage(null);
     try {
+      if (inFlight.current) await inFlight.current;
       await api(`/api/documents/${docId}/versions`, { method: "POST", json: { html: editor.getHTML(), kind } });
       setDirty(false);
       setMessage({ tone: "success", text: t("common.saved") });
@@ -201,6 +266,28 @@ function DocumentEditor({ detail, reload }: { detail: DocDetail; reload: () => P
               <input type="checkbox" checked={showOriginal} onChange={(e) => setShowOriginal(e.target.checked)} />
               {t("common.sideBySide")}
             </label>
+            <label className="flex items-center gap-1.5 text-xs text-slate-700" title={t("ed.autoSaveHint")}>
+              <input
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => {
+                  setAutoSave(e.target.checked);
+                  localStorage.setItem("sdr.autosave", e.target.checked ? "on" : "off");
+                }}
+              />
+              {t("ed.autoSave")}
+            </label>
+            {autoSave && (
+              <span className={cx("text-xs", autoSaveFailed ? "text-red-600" : "text-slate-500")} aria-live="polite">
+                {autoSaveFailed
+                  ? t("ed.autoSaveFailed")
+                  : dirty
+                    ? t("common.saving")
+                    : autoSavedAt
+                      ? `${t("ed.autoSaved")} ${autoSavedAt.toLocaleTimeString(lang === "en" ? "en-GB" : lang === "si" ? "si-LK" : "ta-LK", { hour: "2-digit", minute: "2-digit" })}`
+                      : ""}
+              </span>
+            )}
             <Button size="sm" onClick={preview}>
               {t("common.preview")}
             </Button>

@@ -19,6 +19,10 @@ export function versionLabel(v: VersionSummary, t: (k: string) => string, lang: 
     typeof meta.task === "string" ? t(`task.${meta.task}`) : null,
     typeof meta.target === "string" && meta.target !== "same" ? t(`lang.${meta.target}`) : null,
   ].filter(Boolean);
+  if (meta.autosave === true) {
+    const at = typeof meta.savedAt === "string" ? meta.savedAt : v.createdAt;
+    return `${v.name || t("vh.autosaveDraft")} · ${fmtDate(at, lang)}`;
+  }
   return `${v.name || t(`kind.${v.kind}`)}${extra.length ? ` (${extra.join(", ")})` : ""} · ${fmtDate(v.createdAt, lang)}`;
 }
 
