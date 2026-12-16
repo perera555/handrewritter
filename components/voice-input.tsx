@@ -39,7 +39,20 @@ function recognitionCtor(): (new () => Rec) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText: (finalText: string) => void }) {
+const VIDEO_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|3gp)$/i;
+
+export function VoiceInput({
+  lang = "si",
+  onText,
+  file = null,
+  onFileTaken,
+}: {
+  lang?: "si" | "en" | "ta";
+  onText: (finalText: string) => void;
+  /** A video clip or recording handed over from the upload box: written out straight away. */
+  file?: File | null;
+  onFileTaken?: (file: File) => void;
+}) {
   const { t } = useI18n();
   const [supported, setSupported] = useState<boolean | null>(null);
   const [listening, setListening] = useState(false);
@@ -53,8 +66,10 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
   const stream = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
   const wanted = useRef(false); // true while the user wants to keep listening
-  const playing = useRef<{ el: HTMLAudioElement; ctx: AudioContext; track: MediaStreamTrack } | null>(null);
+  const playing = useRef<{ el: HTMLMediaElement; ctx: AudioContext; track: MediaStreamTrack } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const mediaBox = useRef<HTMLDivElement>(null);
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [fileMode, setFileMode] = useState(false);
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
@@ -68,6 +83,13 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
   }, [listening]);
 
   useEffect(() => () => stopAll(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!file || supported === null) return;
+    onFileTaken?.(file);
+    if (supported) void transcribeFile(file);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, supported]);
 
   function startRecognition(track?: MediaStreamTrack) {
     const Ctor = recognitionCtor();
@@ -129,9 +151,18 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
       return;
     }
     if (audioUrl) URL.revokeObjectURL(audioUrl);
+    setAudioUrl(null);
+    if (fileUrl) URL.revokeObjectURL(fileUrl);
     const url = URL.createObjectURL(file);
-    setAudioUrl(url);
-    const el = new Audio(url);
+    setFileUrl(url);
+    // Video clips play on screen while their speech is written; audio shows a player bar.
+    const isVideo = file.type.startsWith("video/") || VIDEO_EXT.test(file.name);
+    const el: HTMLMediaElement = document.createElement(isVideo ? "video" : "audio");
+    el.src = url;
+    el.controls = true;
+    el.className = isVideo ? "max-h-72 w-full rounded-lg bg-black" : "h-10 w-full";
+    if (isVideo) (el as HTMLVideoElement).playsInline = true;
+    mediaBox.current?.replaceChildren(el);
     const ctx = new AudioContext();
     const src = ctx.createMediaElementSource(el);
     const dest = ctx.createMediaStreamDestination();
@@ -147,21 +178,30 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
       setError(t("voice.badFile"));
       stopAll();
     };
+    const begin = () => {
+      setError(null);
+      wanted.current = true;
+      setFileMode(true);
+      setListening(true);
+      try {
+        startRecognition(track);
+      } catch {
+        setError(t("voice.fileUnsupported"));
+        stopAll();
+      }
+    };
     try {
       await ctx.resume();
       await el.play();
-    } catch {
+      begin();
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "NotAllowedError") {
+        // The browser blocked autoplay: start as soon as the user presses play.
+        setError(t("voice.pressPlay"));
+        el.addEventListener("play", () => void ctx.resume().then(begin), { once: true });
+        return;
+      }
       setError(t("voice.badFile"));
-      stopAll();
-      return;
-    }
-    wanted.current = true;
-    setFileMode(true);
-    setListening(true);
-    try {
-      startRecognition(track);
-    } catch {
-      setError(t("voice.fileUnsupported"));
       stopAll();
     }
   }
@@ -172,6 +212,9 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
     setSeconds(0);
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     setAudioUrl(null);
+    if (fileUrl) URL.revokeObjectURL(fileUrl);
+    setFileUrl(null);
+    mediaBox.current?.replaceChildren();
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
@@ -213,6 +256,12 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
       track.stop();
       void ctx.close().catch(() => {});
       playing.current = null;
+      // The old element is tied to the closed audio graph; swap in a fresh one so it can be replayed.
+      if (el.isConnected) {
+        const fresh = el.cloneNode() as HTMLMediaElement;
+        fresh.controls = true;
+        el.replaceWith(fresh);
+      }
     }
     setFileMode(false);
     setListening(false);
@@ -255,6 +304,7 @@ export function VoiceInput({ lang, onText }: { lang: "si" | "en" | "ta"; onText:
       <p className="text-xs text-slate-500">{t("voice.hint")}</p>
       {interim && <p className="rounded-md bg-amber-50 px-2 py-1 text-sm italic text-slate-600">{interim}…</p>}
       {error && <Banner tone="error">{error}</Banner>}
+      <div ref={mediaBox} className={fileUrl ? "" : "hidden"} />
       {audioUrl && !fileMode && (
         <div className="flex flex-wrap items-center gap-2">
           <audio controls src={audioUrl} className="h-9 max-w-full" />

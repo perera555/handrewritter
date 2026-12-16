@@ -12,7 +12,10 @@ import { VoiceInput } from "@/components/voice-input";
 import { useWorkspace } from "@/components/workspace-shell";
 import { Banner, Button, Card, DropZone, JobProgress, PageHeader, Select, Spinner, fmtDate, inputCls } from "@/components/ui";
 
-const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.docx,.txt";
+const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|3gp|mp3|m4a|wav|ogg|opus|aac|amr|flac)$/i;
+const ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.docx,.txt,audio/*,video/*,.mp4,.mov,.mkv,.webm,.3gp,.mp3,.m4a,.wav,.ogg,.opus,.aac,.amr";
+/** Video clips and audio recordings are written out by speech recognition, not uploaded as files. */
+const isMedia = (f: File) => /^(audio|video)\//.test(f.type) || MEDIA_EXT.test(f.name);
 type OcrLang = "auto" | "si" | "en" | "ta";
 
 export function useVersionHtml(versionId: string | null | undefined) {
@@ -48,7 +51,16 @@ function Library() {
   const [rwStyle, setRwStyle] = useState<RewriteStyle>("professional");
   const [rwTarget, setRwTarget] = useState<"same" | "si" | "en" | "ta">("same");
 
-  const upload = async (files: File[]) => {
+  const [pendingMedia, setPendingMedia] = useState<File | null>(null);
+
+  const upload = async (all: File[]) => {
+    const media = all.find(isMedia);
+    if (media) {
+      // A video clip or recording: open the Voice tab and write out what is said in it.
+      setPendingMedia(media);
+      setMode("voice");
+    }
+    const files = all.filter((f) => !isMedia(f));
     if (!files.length) return;
     setBusy(true);
     setError(null);
@@ -98,7 +110,7 @@ function Library() {
           }
         >
           {mode !== "upload" ? (
-            <TypedDocument key={mode} voice={mode === "voice"} />
+            <TypedDocument key={mode} voice={mode === "voice"} mediaFile={pendingMedia} onMediaTaken={() => setPendingMedia(null)} />
           ) : (
           <div className="space-y-3">
             <label className="block text-xs font-medium text-slate-700">
@@ -130,6 +142,7 @@ function Library() {
             </div>
             <DropZone accept={ACCEPT} multiple onFiles={upload} disabled={busy}>
               <p className="text-xs text-slate-500">{t("reader.formats")}</p>
+              <p className="text-xs text-slate-500">{t("reader.mediaFormats")}</p>
               {busy && (
                 <span className="flex items-center gap-2 text-xs text-slate-600">
                   <Spinner /> {t("common.uploading")}
@@ -175,7 +188,15 @@ function Library() {
 }
 
 /** Manual entry: a new document typed in the browser, with Singlish and the Sinhala keyboard. */
-function TypedDocument({ voice = false }: { voice?: boolean }) {
+function TypedDocument({
+  voice = false,
+  mediaFile = null,
+  onMediaTaken,
+}: {
+  voice?: boolean;
+  mediaFile?: File | null;
+  onMediaTaken?: () => void;
+}) {
   const { t, lang } = useI18n();
   const { reloadDocs, selectDoc } = useWorkspace();
   const [title, setTitle] = useState("");
@@ -283,7 +304,7 @@ function TypedDocument({ voice = false }: { voice?: boolean }) {
           options={(["si", "en", "ta"] as const).map((l) => ({ value: l, label: t(`lang.${l}`) }))}
         />
       </div>
-      {voice && <VoiceInput lang={docLang} onText={(s) => setText((prev) => (prev && !/\s$/.test(prev) ? prev + " " : prev) + s)} />}
+      {voice && <VoiceInput lang={docLang} file={mediaFile} onFileTaken={(f) => { setTitle((cur) => cur || f.name.replace(/\.[^.]+$/, "")); onMediaTaken?.(); }} onText={(s) => setText((prev) => (prev && !/\s$/.test(prev) ? prev + " " : prev) + s)} />}
       {docLang === "si" && <TypingToggles singlish={singlish} setSinglish={setSinglish} keyboard={keyboard} setKeyboard={setKeyboard} />}
       <SinhalaTextarea
         value={text}

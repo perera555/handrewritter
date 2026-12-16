@@ -428,7 +428,17 @@ const D: Record<string, [string, string, string]> = {
     "කථන හඳුනාගැනීමට අන්තර්ජාල සම්බන්ධතාවයක් අවශ්‍යයි.",
     "பேச்சு அறிதலுக்கு இணைய இணைப்பு தேவை.",
   ],
-  "voice.fromFile": ["Upload a recording", "පටිගත කිරීමක් උඩුගත කරන්න", "பதிவைப் பதிவேற்று"],
+  "voice.fromFile": ["Upload a recording or video", "පටිගත කිරීමක් හෝ වීඩියෝවක් උඩුගත කරන්න", "பதிவு அல்லது காணொளியைப் பதிவேற்று"],
+  "voice.pressPlay": [
+    "Press play on the clip to start writing it.",
+    "ලිවීම ආරම්භ කිරීමට ක්ලිපයේ play ඔබන්න.",
+    "எழுதத் தொடங்க காணொளியின் play ஐ அழுத்தவும்.",
+  ],
+  "reader.mediaFormats": [
+    "Video clips and voice recordings (MP4, MOV, MP3, M4A, WAV, voice notes): the words spoken are written into a new document (Sinhala by default).",
+    "වීඩියෝ ක්ලිප් සහ හඬ පටිගත කිරීම් (MP4, MOV, MP3, M4A, WAV, හඬ සටහන්): කියන වචන නව ලේඛනයකට ලියැවේ (පෙරනිමිය සිංහල).",
+    "காணொளிகள் மற்றும் குரல் பதிவுகள் (MP4, MOV, MP3, M4A, WAV, குரல் குறிப்புகள்): பேசிய சொற்கள் புதிய ஆவணத்தில் எழுதப்படும் (இயல்பாக சிங்களம்).",
+  ],
   "voice.transcribingFile": ["Writing the recording", "පටිගත කිරීම ලියමින්", "பதிவை எழுதுகிறது"],
   "voice.fileUnsupported": [
     "Writing an uploaded recording needs Google Chrome or Microsoft Edge version 135 or newer. Update the browser, or play the recording near the microphone and use Start recording.",
